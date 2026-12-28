@@ -1,0 +1,9 @@
+.venv
+.env
+*.db
+storage
+samples
+tests
+.pytest_cache
+__pycache__
+accuracy_report.json

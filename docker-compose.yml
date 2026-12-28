@@ -1,0 +1,38 @@
+services:
+  backend:
+    build: ./backend
+    env_file: ./backend/.env
+    environment:
+      - DATABASE_URL=${DATABASE_URL:-sqlite:////data/invoiceflow.db}
+      - LOCAL_STORAGE_DIR=/data/storage
+    volumes:
+      - invoice-data:/data
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+  # Optional: email intake with the n8n Gmail trigger (import n8n/gmail_invoice_workflow.json)
+  n8n:
+    image: n8nio/n8n:latest
+    profiles: ["n8n"]
+    ports:
+      - "5678:5678"
+    environment:
+      - INVOICEFLOW_URL=http://backend:8000
+      - INVOICEFLOW_API_KEY=${API_KEY:-dev-api-key}
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+    volumes:
+      - n8n-data:/home/node/.n8n
+
+volumes:
+  invoice-data:
+  n8n-data:

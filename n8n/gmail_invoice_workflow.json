@@ -1,0 +1,69 @@
+{
+  "name": "InvoiceFlow - Gmail invoices inbox",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": { "item": [{ "mode": "everyMinute" }] },
+        "simple": false,
+        "filters": { "q": "has:attachment -label:invoiceflow-processed", "readStatus": "unread" },
+        "options": { "downloadAttachments": true, "dataPropertyAttachmentsPrefixName": "attachment_" }
+      },
+      "id": "a1",
+      "name": "Gmail Trigger",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "// One item per PDF/image attachment, keeping sender + subject.\nconst out = [];\nfor (const item of $input.all()) {\n  const from = item.json.from?.value?.[0]?.address || item.json.from?.text || '';\n  const subject = item.json.subject || '';\n  for (const [key, bin] of Object.entries(item.binary || {})) {\n    const mime = (bin.mimeType || '').toLowerCase();\n    const ok = mime === 'application/pdf' || mime.startsWith('image/');\n    const tooSmallImage = mime.startsWith('image/') && Number(bin.fileSize?.replace(/[^0-9.]/g, '') || 0) < 15 && /kB/.test(bin.fileSize || '');\n    if (!ok || tooSmallImage) continue; // skip logos / signatures\n    out.push({ json: { sender: from, subject, messageId: item.json.id, fileName: bin.fileName }, binary: { data: bin } });\n  }\n}\nreturn out;"
+      },
+      "id": "a2",
+      "name": "Split attachments",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [240, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.INVOICEFLOW_URL || 'http://localhost:8000' }}/process",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "X-API-Key", "value": "={{ $env.INVOICEFLOW_API_KEY || 'dev-api-key' }}" }] },
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            { "parameterType": "formBinaryData", "name": "file", "inputDataFieldName": "data" },
+            { "name": "source", "value": "email" },
+            { "name": "sender", "value": "={{ $json.sender }}" },
+            { "name": "subject", "value": "={{ $json.subject }}" }
+          ]
+        },
+        "options": { "timeout": 180000, "response": { "response": { "neverError": true } } }
+      },
+      "id": "a3",
+      "name": "POST /process",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [480, 0]
+    },
+    {
+      "parameters": {
+        "operation": "markAsRead",
+        "messageId": "={{ $('Split attachments').item.json.messageId }}"
+      },
+      "id": "a4",
+      "name": "Mark email read",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [720, 0]
+    }
+  ],
+  "connections": {
+    "Gmail Trigger": { "main": [[{ "node": "Split attachments", "type": "main", "index": 0 }]] },
+    "Split attachments": { "main": [[{ "node": "POST /process", "type": "main", "index": 0 }]] },
+    "POST /process": { "main": [[{ "node": "Mark email read", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" }
+}
